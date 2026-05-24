@@ -458,11 +458,11 @@ CNN 可以轻松检测到这个信号
 <img width="427" height="324" alt="image" src="https://github.com/user-attachments/assets/9887e0d0-09e1-4b1b-9477-321d4bf6ece7" />
 
 
-## 场棒
+## 场棒/供托
 
 <img width="849" height="560" alt="image" src="https://github.com/user-attachments/assets/2beec214-bb03-4d08-8933-ae9ff47e5dc8" />
 
-## 供托
+供托
 
 通俗解释： “立直押金”或“悬赏池”。
 
@@ -481,3 +481,11 @@ CNN 可以轻松检测到这个信号
 
 * 如果桌上有 3 根立直棒（3000 点），哪怕你手牌很烂，只要听牌了，和一把就能白捡 3000 点。
 * 这会鼓励玩家积极进攻，因为潜在回报变高了。
+
+在 Version 4 中，这两个信息分别占用 6个通道（通道 23-34），使用的是 RBF（径向基函数）编码。
+
+````
+# 通道 23-28: 场棒 (Honba) - 6个通道
+# 通道 29-34: 供托 (Kyotaku) - 6个通道
+````
+
