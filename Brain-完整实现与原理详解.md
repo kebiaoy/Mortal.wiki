@@ -450,3 +450,12 @@ CNN 可以轻松检测到这个信号
 * 一发（Ippatsu）：如果在立直后的一圈内（没有人吃碰杠的情况下）自摸或荣和，额外加 1 番。
 * 里宝牌（Ura Dora）：这是立直最大的诱惑！和牌后，可以翻开宝牌指示牌下面的“里宝牌”。如果命中，每中一张加 1 番。里宝牌有可能让一手烂牌瞬间变成满贯甚至倍满！
 * 门清自摸（1 番）：如果立直后自摸，还会额外增加 1 番。
+
+## 表宝牌和里宝牌
+
+<img width="550" height="141" alt="image" src="https://github.com/user-attachments/assets/f9b218a6-35f7-48ac-827e-95a7f256430c" />
+<br>
+<img width="427" height="324" alt="image" src="https://github.com/user-attachments/assets/9887e0d0-09e1-4b1b-9477-321d4bf6ece7" />
+
+
+
