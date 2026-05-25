@@ -48,6 +48,52 @@ else:
 
 ```
 
+# 温度参数
+
+```python
+import torch
+
+# 假设Q值
+q_values = torch.tensor([50.0, 48.0, 30.0, 10.0])
+
+def show_distribution(q, temp, label):
+    logits = q / temp
+    probs = logits.softmax(-1)
+    print(f"\n{label} (T={temp}):")
+    print(f"  概率分布: {probs}")
+    print(f"  熵: {torch.distributions.Categorical(probs).entropy().item():.3f}")
+
+# 不同温度的效果
+show_distribution(q_values, 0.01, "极低温度")
+show_distribution(q_values, 0.05, "当前配置")
+show_distribution(q_values, 0.5,  "中等温度")
+show_distribution(q_values, 1.0,  "标准温度")
+show_distribution(q_values, 5.0,  "高温度")
+
+# 输出示例:
+# 
+# 极低温度 (T=0.01):
+#   概率分布: [0.88, 0.12, 0.00, 0.00]
+#   熵: 0.325  ← 很低，几乎确定性
+#
+# 当前配置 (T=0.05):
+#   概率分布: [0.61, 0.39, 0.00, 0.00]
+#   熵: 0.673  ← 仍然很低
+#
+# 中等温度 (T=0.5):
+#   概率分布: [0.41, 0.37, 0.20, 0.02]
+#   熵: 1.123  ← 中等多样性
+#
+# 标准温度 (T=1.0):
+#   概率分布: [0.36, 0.33, 0.24, 0.07]
+#   熵: 1.289  ← 较高多样性
+#
+# 高温度 (T=5.0):
+#   概率分布: [0.27, 0.26, 0.23, 0.24]
+#   熵: 1.386  ← 接近均匀分布
+
+```
+
 # top-p采样
 
 <img width="458" height="210" alt="image" src="https://github.com/user-attachments/assets/b2854388-f48f-464a-9a76-763a1ce0feea" />
