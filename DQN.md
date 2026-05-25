@@ -170,3 +170,11 @@ else:
     is_greedy = torch.ones(batch_size, dtype=torch.bool, device=self.device)
     actions = q_out.argmax(-1)  # 选择Q值最大的动作
 ```
+
+<img width="717" height="348" alt="image" src="https://github.com/user-attachments/assets/63c52974-7916-4cf4-afe8-d3c040665a04" />
+<br>
+<img width="316" height="367" alt="image" src="https://github.com/user-attachments/assets/0d4b8238-850e-4fc4-a66c-d1a79b93a440" />
+<br>
+<img width="474" height="170" alt="image" src="https://github.com/user-attachments/assets/2da58cd4-7180-4816-955f-319ea45b9f94" />
+
+
