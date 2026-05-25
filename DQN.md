@@ -157,4 +157,16 @@ q = [2.1, 1.8, 2.5, 1.5, 0.9, 0.7, -inf, 3.2, -inf, -inf, -inf, -inf, 0.5, ...]
 
 # 最终选择：
 action = argmax(q)  # 选择"吃四万"（Q=3.2，合法动作中最高）
+
+
+if self.boltzmann_epsilon > 0:
+    # Boltzmann探索策略
+    is_greedy = torch.full((batch_size,), 1-self.boltzmann_epsilon, device=self.device).bernoulli().to(torch.bool)
+    logits = (q_out / self.boltzmann_temp).masked_fill(~masks, -torch.inf)
+    sampled = sample_top_p(logits, self.top_p)
+    actions = torch.where(is_greedy, q_out.argmax(-1), sampled)
+else:
+    # 贪婪策略
+    is_greedy = torch.ones(batch_size, dtype=torch.bool, device=self.device)
+    actions = q_out.argmax(-1)  # 选择Q值最大的动作
 ```
