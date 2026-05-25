@@ -25,7 +25,21 @@ if self.boltzmann_epsilon > 0:
     logits = (q_out / self.boltzmann_temp).masked_fill(~masks, -torch.inf)
     sampled = sample_top_p(logits, self.top_p)
     
-    # 根据is_greedy决定用贪婪还是采样
+    # 假设Q值:
+        # q_out = [
+        #     [50, 30, 40, 20, 10],  # 样本0: argmax=0 (Q=50)
+        #     [20, 60, 10, 30, 40],  # 样本1: argmax=1 (Q=60)
+        #     [35, 45, 25, 55, 15],  # 样本2: argmax=3 (Q=55)
+        #     [40, 50, 30, 20, 10],  # 样本3: argmax=1 (Q=50)
+        #     [15, 25, 35, 45, 60],  # 样本4: argmax=4 (Q=60)
+        # ]
+        # greedy_actions = [0, 1, 3, 1, 4]
+        
+        # ========== 步骤4: 根据is_greedy选择最终动作 ==========
+        # torch.where(condition, x, y)
+        # 对于每个位置i:
+        #   如果 condition[i] == True  → 选择 x[i]
+        #   如果 condition[i] == False → 选择 y[i]
     actions = torch.where(is_greedy, q_out.argmax(-1), sampled)
 else:
     # 纯贪婪策略
