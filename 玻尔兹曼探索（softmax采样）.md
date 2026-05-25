@@ -53,6 +53,40 @@ else:
 ```python
 import torch
 
+# Q值
+q = torch.tensor([50.0, 48.0, 30.0, 10.0])
+
+# 温度很低
+T = 0.05
+
+# 步骤1: 除以温度
+logits = q / T
+print("logits:", logits)
+# 输出: tensor([1000.,  960.,  600.,  200.])
+#        ↑ 这些值非常大！
+
+# 步骤2: 计算指数
+exp_logits = torch.exp(logits)
+print("exp(logits):", exp_logits)
+# 输出: tensor([inf, inf, inf, inf])
+# ❌ 问题：exp(1000) 超出了float32的范围！
+# float32最大值约是 3.4e38，而 e^1000 ≈ 1.97e434
+
+# 步骤3: softmax
+probs = exp_logits / exp_logits.sum()
+print("probs:", probs)
+# 输出: tensor([nan, nan, nan, nan])
+# ❌ inf/inf = nan
+
+# 原始softmax（不稳定）
+softmax(x) = exp(x) / sum(exp(x))
+
+# 稳定版本
+softmax(x) = exp(x - max(x)) / sum(exp(x - max(x)))
+
+# 数学上等价，但数值稳定
+# 因为 exp(x - max(x)) 的最大值是 exp(0) = 1
+
 # 假设Q值
 q_values = torch.tensor([50.0, 48.0, 30.0, 10.0])
 
