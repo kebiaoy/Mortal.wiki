@@ -84,3 +84,71 @@ file_list = [
 
 ```
 
+# 训练数据的加载
+
+## FileDatasetsIter
+
+**1. 数据读取层（`populate_buffer` → `GameplayLoader`）**
+
+`GameplayLoader`（来自 Rust 扩展 `libriichi`）负责解析天凤平台的 `.gz` 压缩对局日志，将原始 XML/JSON 格式的牌谱转换为结构化的 Python 对象。`FileDatasetsIter` 调用它的 `load_gz_log_files` 方法批量加载文件。
+
+---
+
+**2. 特征提取层（`game.take_*` 系列方法）**
+
+对每一局游戏，提取以下内容：
+
+| 数据 | 含义 |
+|------|------|
+| `obs` | 每步的观测特征（玩家视角的牌局状态向量） |
+| `invisible_obs` | oracle 模式下的不可见信息（对手手牌等） |
+| `actions` / `masks` | 执行的动作及合法动作掩码 |
+| `at_kyoku` | 每步所在的局（东一局、南二局等） |
+| `dones` | 每步是否是终止步 |
+
+---
+
+**3. 奖励计算层（`RewardCalculator`）**
+
+这是关键的"清洗"步骤之一：
+
+```102:102:mortal/dataloader.py
+kyoku_rewards = self.reward_calc.calc_delta_pt(player_id, grp_feature, rank_by_player)
+```
+
+利用 GRP（Game Result Predictor）模型计算每局（kyoku）的**差分点数奖励**，将最终对局结果转化为每一步决策的即时反馈信号。
+
+---
+
+**4. 样本组装层（逐步构建 entry）**
+
+```115:126:mortal/dataloader.py
+for i in range(game_size):
+    entry = [
+        obs[i],
+        actions[i],
+        masks[i],
+        steps_to_done[i],
+        kyoku_rewards[at_kyoku[i]],
+        player_ranks[at_kyoku[i] + 1],
+    ]
+    if self.oracle:
+        entry.insert(1, invisible_obs[i])
+    self.buffer.append(entry)
+```
+
+将每一步的状态、动作、奖励、排名等组合成一条训练样本。
+
+---
+
+**5. 数据增强与打乱层**
+
+- `augmented=True` 时启用对局的数据增强（如座位旋转）
+- `reserve_ratio` 控制跨 batch 保留部分样本以增加多样性
+- 每个 epoch 都会对文件列表和 buffer 进行 shuffle
+
+---
+
+**总结**
+
+`FileDatasetsIter` 的本质是一个**流式数据管道**，它将天凤平台的原始牌谱（`.gz` 日志）经过解析、特征化、奖励计算、样本组装、打乱增强等步骤，最终产出 `(obs, action, mask, steps_to_done, reward, rank)` 格式的训练样本，供 PyTorch DataLoader 消费。真正的底层解析工作由 Rust 实现的 `libriichi.dataset.GameplayLoader` 完成，Python 层负责更高层的奖励计算和样本拼装。
