@@ -152,3 +152,195 @@ for i in range(game_size):
 **总结**
 
 `FileDatasetsIter` 的本质是一个**流式数据管道**，它将天凤平台的原始牌谱（`.gz` 日志）经过解析、特征化、奖励计算、样本组装、打乱增强等步骤，最终产出 `(obs, action, mask, steps_to_done, reward, rank)` 格式的训练样本，供 PyTorch DataLoader 消费。真正的底层解析工作由 Rust 实现的 `libriichi.dataset.GameplayLoader` 完成，Python 层负责更高层的奖励计算和样本拼装。
+
+# GRP 奖励计算
+
+
+## GRP 奖励计算的完整推演
+
+### 第一层：GRP 模型的输入格式
+
+GRP 接收的 `grp_feature` 是每局（kyoku）结束时的游戏状态，每行格式为：
+
+```
+[grand_kyoku, honba, kyotaku, s0, s1, s2, s3]
+```
+
+假设一局 3 局制的游戏（E1→E2→E3），我们追踪的是 **player_id = 0**：
+
+| 时刻 | grand_kyoku | honba | kyotaku | s0  | s1  | s2  | s3  | 说明 |
+|------|------------|-------|---------|-----|-----|-----|-----|------|
+| E1后 | 0 | 0 | 0 | 2.5 | 2.5 | 2.5 | 2.5 | 起始均等（25000点） |
+| E2后 | 1 | 0 | 0 | 2.8 | 2.3 | 2.5 | 2.4 | 玩家0赢了E1的局 |
+| E3后 | 2 | 0 | 0 | 3.2 | 2.1 | 2.4 | 2.3 | 玩家0继续领先 |
+
+最终排名：`rank_by_player = [0, 3, 1, 2]`（玩家0是一位，玩家1是四位）
+
+---
+
+### 第二层：GRP 的 24 个排列组合
+
+```233:249:mortal/model.py
+class GRP(nn.Module):
+    def __init__(self, hidden_size=64, num_layers=2):
+        super().__init__()
+        self.rnn = nn.GRU(input_size=GRP_SIZE, hidden_size=hidden_size, num_layers=num_layers, batch_first=True)
+        self.fc = nn.Sequential(
+            nn.Linear(hidden_size * num_layers, hidden_size * num_layers),
+            nn.ReLU(inplace=True),
+            nn.Linear(hidden_size * num_layers, 24),
+        )
+        for mod in self.modules():
+            mod.to(torch.float64)
+
+        # perms are the permutations of all possible rank-by-player result
+        perms = torch.tensor(list(permutations(range(4))))
+        perms_t = perms.transpose(0, 1)
+        self.register_buffer('perms', perms)     # (24, 4)
+        self.register_buffer('perms_t', perms_t) # (4, 24)
+```
+
+GRU 最终输出 **24 个 logits**，对应 4 个玩家所有可能的完整排名结果（4! = 24）：
+
+```
+perms[0]  = [0, 1, 2, 3]  → 玩家0一位, 玩家1二位, 玩家2三位, 玩家3四位
+perms[1]  = [0, 1, 3, 2]  → 玩家0一位, 玩家1二位, 玩家2四位, 玩家3三位
+perms[2]  = [0, 2, 1, 3]  → 玩家0一位, 玩家1三位, 玩家2二位, 玩家3四位
+...
+perms[23] = [3, 2, 1, 0]  → 玩家0四位, 玩家1三位, 玩家2二位, 玩家3一位
+```
+
+---
+
+### 第三层：calc_grp → 将 24 维概率折叠成排名矩阵
+
+```267:276:mortal/model.py
+    # (N, 24) -> (N, player, rank_prob)
+    def calc_matrix(self, logits: Tensor):
+        batch_size = logits.shape[0]
+        probs = logits.softmax(-1)
+        matrix = torch.zeros(batch_size, 4, 4, dtype=probs.dtype)
+        for player in range(4):
+            for rank in range(4):
+                cond = self.perms_t[player] == rank
+                matrix[:, player, rank] = probs[:, cond].sum(-1)
+        return matrix
+```
+
+`calc_grp` 对每个时刻 t，将前 t 步历史喂给 GRU，得到该时刻的 24 维预测，然后折叠成 `(4, 4)` 矩阵：
+
+```python
+# 假设 E1 后（scores均等）softmax后的24个排列概率各约 1/24 ≈ 0.0417
+# E2 后（玩家0领先）GRU 感知到优势，调整概率分布
+```
+
+以 E2 后为例，计算 `matrix[0, rank]`（玩家0的各排名概率）：
+
+```
+matrix[0, 0] = 所有 perms[i][0]==0 的概率之和  → 玩家0是一位的概率
+             = P([0,1,2,3]) + P([0,1,3,2]) + P([0,2,1,3]) + P([0,2,3,1]) + P([0,3,1,2]) + P([0,3,2,1])
+             ≈ 0.45   (因为玩家0领先，被预测为一位的概率高)
+
+matrix[0, 1] = 玩家0是二位的概率 ≈ 0.30
+matrix[0, 2] = 玩家0是三位的概率 ≈ 0.15
+matrix[0, 3] = 玩家0是四位的概率 ≈ 0.10
+```
+
+---
+
+### 第四层：calc_rank_prob → 构建时序概率序列
+
+```24:32:mortal/reward_calculator.py
+    def calc_rank_prob(self, player_id, grp_feature, rank_by_player):
+        matrix = self.calc_grp(grp_feature)
+
+        final_ranking = torch.zeros((1, 4), device=self.device)
+        final_ranking[0, rank_by_player[player_id]] = 1.
+        rank_prob = torch.cat((matrix[:, player_id], final_ranking))
+        if self.uniform_init:
+            rank_prob[0, :] = 1 / 4
+        return rank_prob
+```
+
+把 GRP 在每个局结束时的预测，加上**游戏结束时的实际排名（one-hot）**，组成完整时序：
+
+```
+rank_prob = shape (num_kyoku+1, 4)
+
+时刻      一位    二位    三位    四位
+─────────────────────────────────────
+E1后     0.25   0.25   0.25   0.25   ← 均等，GRP无法预测
+E2后     0.45   0.30   0.15   0.10   ← 玩家0领先，GRP提高一位概率
+E3后     0.65   0.20   0.10   0.05   ← 玩家0大幅领先
+最终     1.00   0.00   0.00   0.00   ← 实际结果：玩家0一位（one-hot）
+```
+
+---
+
+### 第五层：calc_delta_pt → 计算差分期望积分
+
+```34:38:mortal/reward_calculator.py
+    def calc_delta_pt(self, player_id, grp_feature, rank_by_player):
+        rank_prob = self.calc_rank_prob(player_id, grp_feature, rank_by_player)
+        exp_pts = rank_prob @ self.pts
+        reward = exp_pts[1:] - exp_pts[:-1]
+        return reward.cpu().numpy()
+```
+
+`pts = [3, 1, -1, -3]`（一位得3分，四位得-3分）
+
+**计算期望积分**（每个时刻的预期得分）：
+
+```
+exp_pts[E1后] = 0.25×3 + 0.25×1 + 0.25×(-1) + 0.25×(-3) = 0.00
+exp_pts[E2后] = 0.45×3 + 0.30×1 + 0.15×(-1) + 0.10×(-3) = 1.35+0.30-0.15-0.30 = 1.20
+exp_pts[E3后] = 0.65×3 + 0.20×1 + 0.10×(-1) + 0.05×(-3) = 1.95+0.20-0.10-0.15 = 1.90
+exp_pts[最终] = 1.00×3 + 0×1 + 0×(-1) + 0×(-3)          = 3.00
+```
+
+**计算差分奖励**（相邻时刻期望积分的变化量）：
+
+```
+reward[E1] = exp_pts[E2后] - exp_pts[E1后] = 1.20 - 0.00 = +1.20
+reward[E2] = exp_pts[E3后] - exp_pts[E2后] = 1.90 - 1.20 = +0.70
+reward[E3] = exp_pts[最终] - exp_pts[E3后] = 3.00 - 1.90 = +1.10
+```
+
+---
+
+### 第六层：奖励如何分配到每一步决策
+
+回到 `dataloader.py`：
+
+```115:122:mortal/dataloader.py
+                for i in range(game_size):
+                    entry = [
+                        obs[i],
+                        actions[i],
+                        masks[i],
+                        steps_to_done[i],
+                        kyoku_rewards[at_kyoku[i]],
+                        player_ranks[at_kyoku[i] + 1],
+                    ]
+```
+
+`kyoku_rewards[at_kyoku[i]]` 的意思是：**某一步棋（move i）所属的局（at_kyoku[i]），对应的奖励就是那一局的差分积分**。
+
+```
+E1局内的所有决策步  → reward = +1.20（该局让期望积分增加了1.20）
+E2局内的所有决策步  → reward = +0.70
+E3局内的所有决策步  → reward = +1.10
+```
+
+---
+
+### 关键设计思想总结
+
+| 问题 | 解决方案 |
+|------|---------|
+| 麻将结果要到游戏结束才知道 | GRP 用 GRU 在**每局结束时**预测最终排名分布 |
+| 无法给单步分配信用 | 将奖励分配到**同一局内**所有决策步共享 |
+| 如何量化"局面改善" | 计算期望积分的**时序差分**，改善→正奖励，恶化→负奖励 |
+| 如何定义最终奖励 | 用实际排名的 one-hot 作为最后一个时刻，消除预测误差 |
+
+本质上，GRP 做的是一个**价值评估器**：它不是直接给每一步打分，而是先在每局结束时评估"当前局面下最终拿到各排名的概率"，然后用前后两局期望积分的差值作为该局的奖励信号——这是强化学习中时序差分（TD）思想在麻将场景下的具体应用。
