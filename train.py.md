@@ -155,6 +155,10 @@ for i in range(game_size):
 
 # GRP 奖励计算
 
+主要作用
+
+GRP（Game Ranking Predictor）—— 根据当前对局进程，预测最终每位玩家排名结果的概率分布。
+
 关键代码行
 
 ```python
@@ -209,6 +213,8 @@ class GRP(nn.Module):
 ## GRP 奖励计算的完整推演
 
 ### 第一层：GRP 模型的输入格式
+
+packed_inputs就是grp_feature
 
 GRP 接收的 `grp_feature` 是每局（kyoku）结束时的游戏状态，每行格式为：
 
