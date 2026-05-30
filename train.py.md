@@ -155,6 +155,56 @@ for i in range(game_size):
 
 # GRP 奖励计算
 
+关键代码行
+
+```python
+
+class GRP(nn.Module):
+    def __init__(self, hidden_size=64, num_layers=2):
+        super().__init__()
+        self.rnn = nn.GRU(input_size=GRP_SIZE, hidden_size=hidden_size, num_layers=num_layers, batch_first=True)
+        self.fc = nn.Sequential(
+            nn.Linear(hidden_size * num_layers, hidden_size * num_layers),
+            nn.ReLU(inplace=True),
+            nn.Linear(hidden_size * num_layers, 24),
+        )
+        for mod in self.modules():
+            mod.to(torch.float64)
+
+        # perms are the permutations of all possible rank-by-player result
+        perms = torch.tensor(list(permutations(range(4))))
+        perms_t = perms.transpose(0, 1)
+        self.register_buffer('perms', perms)     # (24, 4)
+        self.register_buffer('perms_t', perms_t) # (4, 24)
+
+    # input: [grand_kyoku, honba, kyotaku, s[0], s[1], s[2], s[3]]
+    # grand_kyoku: E1 = 0, S4 = 7, W4 = 11
+    # s is 2.5 at E1
+    # s[0] is score of player id 0
+    def forward(self, inputs: List[Tensor]):
+        lengths = torch.tensor([t.shape[0] for t in inputs], dtype=torch.int64)
+        inputs = pad_sequence(inputs, batch_first=True)
+        packed_inputs = pack_padded_sequence(inputs, lengths, batch_first=True, enforce_sorted=False)
+        return self.forward_packed(packed_inputs)
+
+    def forward_packed(self, packed_inputs):
+        _, state = self.rnn(packed_inputs)
+        state = state.transpose(0, 1).flatten(1)
+        logits = self.fc(state)
+        return logits
+
+    # (N, 24) -> (N, player, rank_prob)
+    def calc_matrix(self, logits: Tensor):
+        batch_size = logits.shape[0]
+        probs = logits.softmax(-1)
+        matrix = torch.zeros(batch_size, 4, 4, dtype=probs.dtype)
+        for player in range(4):
+            for rank in range(4):
+                cond = self.perms_t[player] == rank
+                matrix[:, player, rank] = probs[:, cond].sum(-1)
+        return matrix
+
+```
 
 ## GRP 奖励计算的完整推演
 
