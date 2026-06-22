@@ -376,13 +376,48 @@ matrix[0, 3] = 玩家0是四位的概率 ≈ 0.10
     def calc_rank_prob(self, player_id, grp_feature, rank_by_player):
         matrix = self.calc_grp(grp_feature)
 
+        """
+        final_ranking 是什么
+        这是玩家0实际最终名次的 one-hot 编码，形状 (1, 4)。
+
+        假设玩家0最终得了1st（rank=0）：
+            final_ranking = [[1.0, 0.0, 0.0, 0.0]]
+        """
         final_ranking = torch.zeros((1, 4), device=self.device)
         final_ranking[0, rank_by_player[player_id]] = 1.
+
+        """
+        #            1st    2nd    3rd    4th   ← 名次(列)
+       matrix[0] = [[0.40, 0.30, 0.20, 0.10],  # ← 玩家0的各名次概率(行)
+                    [0.25, 0.35, 0.25, 0.15],  # ← 玩家1
+                    [0.20, 0.20, 0.30, 0.30],  # ← 玩家2
+                    [0.15, 0.15, 0.25, 0.45]]  # ← 玩家3
+        matrix[:, player_id] 是什么
+        假设 player_id = 0，matrix[:, 0] 就是切出玩家0在每一局结束时的排名概率分布：
+        matrix[:, 0] 形状: (3, 4)
+
+       # 每行是一局结束时，玩家0各名次的概率
+       #         1st   2nd   3rd   4th
+        第0局后: [0.40, 0.30, 0.20, 0.10]
+        第1局后: [0.50, 0.30, 0.15, 0.05]  # 玩家0形势变好
+        第2局后: [0.60, 0.25, 0.10, 0.05]
+        
+
+        cat之后
+        #         1st    2nd    3rd    4th
+             行0: [0.40, 0.30, 0.20, 0.10]  ← 第0局结束后的预测概率
+             行1: [0.50, 0.30, 0.15, 0.05]  ← 第1局结束后的预测概率
+             行2: [0.60, 0.25, 0.10, 0.05]  ← 第2局结束后的预测概率
+             行3: [1.00, 0.00, 0.00, 0.00]  ← 游戏结束，实际名次（确定性）
+        """
         rank_prob = torch.cat((matrix[:, player_id], final_ranking))
         if self.uniform_init:
             rank_prob[0, :] = 1 / 4
         return rank_prob
 ```
+
+
+
 
 把 GRP 在每个局结束时的预测，加上**游戏结束时的实际排名（one-hot）**，组成完整时序：
 
